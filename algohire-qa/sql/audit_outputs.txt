@@ -1,0 +1,275 @@
+SELECT r.id,
+       r.room_number,
+       r.room_type,
+       COUNT(b.id)                    AS confirmed_bookings,
+       COALESCE(SUM(b.totalprice), 0) AS total_booked_value
+FROM rooms r
+LEFT JOIN bookings b
+       ON b.room_id = r.id
+      AND LOWER(b.status) = 'confirmed'
+GROUP BY r.id, r.room_number, r.room_type
+ORDER BY r.id;
+ id | room_number | room_type | confirmed_bookings | total_booked_value 
+----+-------------+-----------+--------------------+--------------------
+  1 | 101         | Single    |                  2 |              17500
+  2 | 102         | Double    |                  3 |              28000
+  3 | 103         | Twin      |                  1 |               3800
+  4 | 201         | Family    |                  2 |              40500
+  5 | 202         | Suite     |                  0 |                  0
+  6 | 101         | Double    |                  1 |               4000
+  7 | 203         | Single    |                  0 |                  0
+(7 rows)
+
+SELECT g.id, g.firstname, g.lastname, g.email,
+       COUNT(b.id) AS bookings
+FROM guests g
+JOIN bookings b ON b.guest_id = g.id
+GROUP BY g.id, g.firstname, g.lastname, g.email
+HAVING COUNT(b.id) > 1
+ORDER BY bookings DESC, g.id;
+ id | firstname | lastname |           email           | bookings 
+----+-----------+----------+---------------------------+----------
+  1 | Rahul     | Verma    | rahul.verma@example.com   |        2
+  2 | Meera     | Nair     | meera.nair@example.com    |        2
+  6 | Daniel    | Joseph   | daniel.joseph@example.com |        2
+(3 rows)
+
+SELECT LOWER(g.email)        AS person_email,
+       STRING_AGG(DISTINCT g.id::TEXT, ',') AS guest_ids,
+       COUNT(b.id)           AS bookings
+FROM guests g
+JOIN bookings b ON b.guest_id = g.id
+GROUP BY LOWER(g.email)
+HAVING COUNT(b.id) > 1
+ORDER BY bookings DESC;
+       person_email        | guest_ids | bookings 
+---------------------------+-----------+----------
+ rahul.verma@example.com   | 1,4       |        3
+ daniel.joseph@example.com | 6         |        2
+ meera.nair@example.com    | 2         |        2
+(3 rows)
+
+SELECT r.id, r.room_number, r.room_type, r.beds, r.price_per_night
+FROM rooms r
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM bookings b
+    WHERE b.room_id = r.id
+      AND LOWER(b.status) <> 'cancelled'
+      AND b.checkin  < DATE '2026-03-14'   -- starts before we leave
+      AND b.checkout > DATE '2026-03-12'   -- ends after we arrive
+)
+ORDER BY r.id;
+ id | room_number | room_type | beds | price_per_night 
+----+-------------+-----------+------+-----------------
+  2 | 102         | Double    |    2 |            4000
+  3 | 103         | Twin      |    2 |            3800
+  4 | 201         | Family    |    4 |            6500
+  5 | 202         | Suite     |    2 |                
+  7 | 203         | Single    |    1 |               0
+(5 rows)
+
+SELECT r.id, r.room_number,
+       -- CASE is needed: LEAST/GREATEST ignore NULLs in Postgres, so an unmatched row would otherwise count 31 nights
+       COALESCE(SUM(CASE WHEN b.id IS NOT NULL THEN
+           LEAST(b.checkout, DATE '2026-04-01')
+         - GREATEST(b.checkin, DATE '2026-03-01')
+       END), 0) AS nights_in_march
+FROM rooms r
+LEFT JOIN bookings b
+       ON b.room_id = r.id
+      AND LOWER(b.status) <> 'cancelled'
+      AND b.checkout > b.checkin
+      AND b.checkin  < DATE '2026-04-01'
+      AND b.checkout > DATE '2026-03-01'
+GROUP BY r.id, r.room_number
+ORDER BY r.id;
+ id | room_number | nights_in_march 
+----+-------------+-----------------
+  1 | 101         |               7
+  2 | 102         |               3
+  3 | 103         |               0
+  4 | 201         |               3
+  5 | 202         |               0
+  6 | 101         |               1
+  7 | 203         |               0
+(7 rows)
+
+SELECT room_number, COUNT(*) AS rooms, STRING_AGG(id::TEXT, ',') AS room_ids
+FROM rooms GROUP BY room_number HAVING COUNT(*) > 1;
+ room_number | rooms | room_ids 
+-------------+-------+----------
+ 101         |     2 | 1,6
+(1 row)
+
+SELECT id, room_number, room_type, price_per_night
+FROM rooms WHERE price_per_night IS NULL OR price_per_night <= 0;
+ id | room_number | room_type | price_per_night 
+----+-------------+-----------+-----------------
+  5 | 202         | Suite     |                
+  7 | 203         | Single    |               0
+(2 rows)
+
+SELECT LOWER(email) AS email, STRING_AGG(id::TEXT, ',') AS guest_ids, COUNT(*)
+FROM guests GROUP BY LOWER(email) HAVING COUNT(*) > 1;
+          email          | guest_ids | count 
+-------------------------+-----------+-------
+ rahul.verma@example.com | 1,4       |     2
+(1 row)
+
+SELECT phone, STRING_AGG(id::TEXT, ',') AS guest_ids
+FROM guests WHERE phone IS NOT NULL GROUP BY phone HAVING COUNT(*) > 1;
+   phone    | guest_ids 
+------------+-----------
+ 9800000001 | 1,4
+(1 row)
+
+SELECT id, firstname, lastname, email
+FROM guests WHERE email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$';
+ id | firstname | lastname |         email          
+----+-----------+----------+------------------------
+  5 | Fatima    | Khan     | fatima.khanexample.com
+(1 row)
+
+SELECT id, firstname, lastname, phone FROM guests WHERE phone IS NULL;
+ id | firstname | lastname | phone 
+----+-----------+----------+-------
+  3 | Arjun     | Mehta    | 
+(1 row)
+
+SELECT id, room_id, checkin, checkout, checkout - checkin AS nights
+FROM bookings WHERE checkout <= checkin;
+ id | room_id |  checkin   |  checkout  | nights 
+----+---------+------------+------------+--------
+  3 |       2 | 2026-03-05 | 2026-03-03 |     -2
+  4 |       3 | 2026-03-20 | 2026-03-20 |      0
+(2 rows)
+
+SELECT a.id AS booking_a, b.id AS booking_b, a.room_id,
+       GREATEST(a.checkin, b.checkin) AS overlap_from,
+       LEAST(a.checkout, b.checkout)  AS overlap_to
+FROM bookings a
+JOIN bookings b ON a.room_id = b.room_id AND a.id < b.id
+WHERE LOWER(a.status) <> 'cancelled' AND LOWER(b.status) <> 'cancelled'
+  AND a.checkin < b.checkout AND b.checkin < a.checkout
+  AND a.checkout > a.checkin AND b.checkout > b.checkin;
+ booking_a | booking_b | room_id | overlap_from | overlap_to 
+-----------+-----------+---------+--------------+------------
+         1 |         2 |       1 | 2026-03-12   | 2026-03-14
+(1 row)
+
+SELECT b.id, b.room_id FROM bookings b
+LEFT JOIN rooms r ON r.id = b.room_id WHERE r.id IS NULL;
+ id | room_id 
+----+---------
+  6 |       9
+(1 row)
+
+SELECT b.id, b.guest_id FROM bookings b
+LEFT JOIN guests g ON g.id = b.guest_id WHERE g.id IS NULL;
+ id | guest_id 
+----+----------
+  7 |       42
+(1 row)
+
+SELECT id, checkin, created_at FROM bookings WHERE checkin < created_at::date;
+ id |  checkin   |     created_at      
+----+------------+---------------------
+  5 | 2026-02-10 | 2026-02-20 12:00:00
+(1 row)
+
+SELECT status, COUNT(*) FROM bookings GROUP BY status ORDER BY status;
+  status   | count 
+-----------+-------
+ Confirmed |     1
+ cancelled |     1
+ confirmed |     9
+(3 rows)
+
+SELECT b.id, b.room_id, b.checkout - b.checkin AS nights, r.price_per_night,
+       (b.checkout - b.checkin) * r.price_per_night AS expected_total, b.totalprice
+FROM bookings b JOIN rooms r ON r.id = b.room_id
+WHERE b.checkout > b.checkin
+  AND r.price_per_night IS NOT NULL
+  AND b.totalprice <> (b.checkout - b.checkin) * r.price_per_night;
+ id | room_id | nights | price_per_night | expected_total | totalprice 
+----+---------+--------+-----------------+----------------+------------
+  8 |       4 |      3 |            6500 |          19500 |      21000
+(1 row)
+
+SELECT booking_id, COUNT(*) AS captured_charges, SUM(amount) AS total_captured
+FROM payments WHERE kind = 'charge' AND status = 'captured'
+GROUP BY booking_id HAVING COUNT(*) > 1;
+ booking_id | captured_charges | total_captured 
+------------+------------------+----------------
+          2 |                2 |          15000
+(1 row)
+
+SELECT b.id, b.totalprice, SUM(p.amount) AS captured
+FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'captured'
+GROUP BY b.id, b.totalprice HAVING SUM(p.amount) <> b.totalprice;
+ id | totalprice | captured 
+----+------------+----------
+  2 |       7500 |    15000
+  8 |      21000 |    25000
+(2 rows)
+
+SELECT p.* FROM payments p
+LEFT JOIN bookings b ON b.id = p.booking_id WHERE b.id IS NULL;
+ id | booking_id | amount |  kind  |  status  |       paid_at       
+----+------------+--------+--------+----------+---------------------
+  7 |         15 |   4000 | charge | captured | 2026-02-24 13:00:00
+(1 row)
+
+SELECT b.id, b.status, SUM(p.amount) FILTER (WHERE p.kind='charge' AND p.status='captured') AS captured,
+       SUM(p.amount) FILTER (WHERE p.kind='refund') AS refunded
+FROM bookings b JOIN payments p ON p.booking_id = b.id
+WHERE LOWER(b.status) = 'cancelled'
+GROUP BY b.id, b.status;
+ id |  status   | captured | refunded 
+----+-----------+----------+----------
+  9 | cancelled |     7600 |         
+(1 row)
+
+SELECT b.id, b.depositpaid, b.status
+FROM bookings b
+WHERE b.depositpaid
+  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id AND p.status = 'captured');
+ id | depositpaid |  status   
+----+-------------+-----------
+  7 | t           | confirmed
+ 11 | t           | confirmed
+(2 rows)
+
+SELECT id, status, depositpaid FROM bookings
+WHERE LOWER(status) = 'confirmed' AND NOT depositpaid;
+ id |  status   | depositpaid 
+----+-----------+-------------
+  3 | confirmed | f
+  4 | confirmed | f
+ 10 | confirmed | f
+(3 rows)
+
+SELECT p.id AS payment_id, p.paid_at, b.id AS booking_id, b.created_at
+FROM payments p JOIN bookings b ON b.id = p.booking_id
+WHERE p.paid_at < b.created_at;
+ payment_id |       paid_at       | booking_id |     created_at      
+------------+---------------------+------------+---------------------
+          9 | 2026-02-15 08:40:00 |          6 | 2026-02-15 08:45:00
+(1 row)
+
+SELECT g.id, g.created_at, MIN(b.created_at) AS first_booking
+FROM guests g JOIN bookings b ON b.guest_id = g.id
+GROUP BY g.id, g.created_at HAVING MIN(b.created_at)::date < g.created_at;
+ id | created_at |    first_booking    
+----+------------+---------------------
+  8 | 2026-02-25 | 2026-02-22 07:40:00
+(1 row)
+
+SELECT m.* FROM messages m
+LEFT JOIN guests g ON g.id = m.guest_id WHERE g.id IS NULL;
+ id | guest_id |    subject     |     created_at      | is_read 
+----+----------+----------------+---------------------+---------
+  3 |       99 | Refund request | 2026-02-23 18:30:00 | f
+(1 row)
+
